@@ -39,6 +39,7 @@ impl CliArgs {
         let mut busy_poll = false;
         let mut pin_cpu = None;
         let mut allow_unauthenticated_nats = false;
+        let mut sim_config_path = None;
         let mut args = args.into_iter();
 
         while let Some(arg) = args.next() {
@@ -136,7 +137,18 @@ impl CliArgs {
                     &mut mode,
                     CliMode::ShadowLive(ShadowLiveSettings::default()),
                 )?,
+                "--live-sim" => set_mode(
+                    &mut mode,
+                    CliMode::LiveSim {
+                        settings: ShadowLiveSettings::default(),
+                        sim_config: None,
+                    },
+                )?,
                 "--live" => set_mode(&mut mode, CliMode::Live(ShadowLiveSettings::default()))?,
+                "--sim-config" => {
+                    sim_config_path =
+                        Some(PathBuf::from(next_cli_value(&mut args, "--sim-config")?));
+                }
                 "--help" | "-h" => return Err(CliError::Usage(usage().to_owned())),
                 unknown => {
                     return Err(CliError::Usage(format!(
@@ -147,7 +159,21 @@ impl CliArgs {
             }
         }
 
-        if matches!(mode, Some(CliMode::ShadowLive(_) | CliMode::Live(_))) {
+        if sim_config_path.is_some() && !matches!(mode, Some(CliMode::LiveSim { .. })) {
+            return Err(CliError::Usage(
+                "--sim-config requires --live-sim".to_owned(),
+            ));
+        }
+        if prod_strategy_id != 0 && matches!(mode, Some(CliMode::LiveSim { .. })) {
+            return Err(CliError::Usage(
+                "--prod-strategy-id must be 0 in --live-sim".to_owned(),
+            ));
+        }
+
+        if matches!(
+            mode,
+            Some(CliMode::ShadowLive(_) | CliMode::LiveSim { .. } | CliMode::Live(_))
+        ) {
             // The label is printed; the address keeps the credentials.
             let parsed_nats = parse_nats_url(&nats_label).map_err(|error| {
                 CliError::Usage(format!(
@@ -189,6 +215,10 @@ impl CliArgs {
             };
             mode = Some(match mode {
                 Some(CliMode::ShadowLive(_)) => CliMode::ShadowLive(settings),
+                Some(CliMode::LiveSim { .. }) => CliMode::LiveSim {
+                    settings,
+                    sim_config: sim_config_path,
+                },
                 Some(CliMode::Live(_)) => CliMode::Live(settings),
                 other => other.expect("live mode checked above"),
             });
@@ -204,7 +234,7 @@ impl CliArgs {
             output_dir,
             mode: mode.ok_or_else(|| {
                 CliError::Usage(format!(
-                    "choose exactly one mode: --validate-only, --dry-run, --shadow-live, or --live\n{}",
+                    "choose exactly one mode: --validate-only, --dry-run, --shadow-live, --live-sim, or --live\n{}",
                     usage()
                 ))
             })?,
@@ -218,6 +248,10 @@ pub(super) enum CliMode {
     ValidateOnly,
     DryRun,
     ShadowLive(ShadowLiveSettings),
+    LiveSim {
+        settings: ShadowLiveSettings,
+        sim_config: Option<PathBuf>,
+    },
     Live(ShadowLiveSettings),
 }
 
@@ -261,7 +295,8 @@ impl fmt::Debug for ShadowLiveSettings {
 fn set_mode(mode: &mut Option<CliMode>, next: CliMode) -> Result<(), CliError> {
     if mode.replace(next).is_some() {
         return Err(CliError::Usage(
-            "choose only one mode: --validate-only, --dry-run, --shadow-live, or --live".to_owned(),
+            "choose only one mode: --validate-only, --dry-run, --shadow-live, --live-sim, or --live"
+                .to_owned(),
         ));
     }
     Ok(())
@@ -286,5 +321,5 @@ fn parse_initial_strategy_mode(value: &str) -> Result<StrategyMode, CliError> {
 }
 
 fn usage() -> &'static str {
-    "usage: monte_bot --config <RUNTIME_JSON> --strategy <STRATEGY_JSON> [--secrets-env PATH] [--prod-strategy-id ID] (--validate-only | --dry-run | --shadow-live | --live [--nats-url URL] [--allow-unauthenticated-nats] [--subject SUBJECT]... [--max-messages N] [--initial-strategy-mode MODE] [--strategy-status-subject SUBJECT] [--strategy-control-subject SUBJECT] [--output-dir DIR] [--busy-poll] [--pin-cpu CPU])"
+    "usage: monte_bot --config <RUNTIME_JSON> --strategy <STRATEGY_JSON> [--secrets-env PATH] [--prod-strategy-id ID] (--validate-only | --dry-run | --shadow-live | --live-sim [--sim-config PATH] | --live [--nats-url URL] [--allow-unauthenticated-nats] [--subject SUBJECT]... [--max-messages N] [--initial-strategy-mode MODE] [--strategy-status-subject SUBJECT] [--strategy-control-subject SUBJECT] [--output-dir DIR] [--busy-poll] [--pin-cpu CPU])"
 }
